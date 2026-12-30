@@ -5,20 +5,14 @@ import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import mongoose from 'mongoose';
 import path from 'path';
-import bcrypt from 'bcryptjs';
-import rateLimit from 'express-rate-limit';
-import fs from 'fs';
-import { User, Task } from './models.js';
-import { auth, requireLogin, wrap, text } from './auth.js';
-import { buildReport } from './report.js';
-import { monthPoints, streak, holidayInfo } from './score.js';
+import fs from 'node:fs';
+import { auth } from './auth.js';
+import { protectedRoutes } from './routes.js';
 
 const app = express();
-app.set('trust proxy', 1);
-// Allow the photos from picsum, keep every other default protection.
-app.use(helmet({ contentSecurityPolicy: { directives: {
-  imgSrc: ["'self'", 'data:', 'https://picsum.photos', 'https://fastly.picsum.photos'] } } }));
-app.use(express.json({ limit: '200kb' }));
+app.set('trust proxy', process.env.NODE_ENV === 'production' ? Number(process.env.TRUST_PROXY_HOPS ?? 1) : false);
+app.use(helmet());
+app.use(express.json({ limit: '600kb' }));
 app.use(cookieParser());
 // Open /api/health in the browser to see what is wrong.
 let dbReason = 'Still connecting to the database.';
@@ -28,100 +22,7 @@ app.get('/api/health', (req, res) => res.status(dbUp() ? 200 : 503)
 app.use('/api', (req, res, next) => dbUp() ? next() : res.status(503).json({ error: dbReason }));
 app.use('/api/auth', auth);
 
-// The day changes at 4 AM. The server decides the date, in India time by default.
-const todayFrom = () => new Date(Date.now() + (Number(process.env.TZ_OFFSET || 330) - 240) * 60000)
-  .toISOString().slice(0, 10);
-
-app.get('/api/me', requireLogin, wrap(async (req, res) => {
-  const user = await User.findById(req.userId).select('-password -verifyHash');
-  if (!user) return res.status(401).json({ error: 'Please log in.' });
-  const tasks = await Task.find({ user: user._id });
-  const today = todayFrom(req);
-  res.json({
-    user,
-    date: today,
-    tasks,
-    today: tasks.filter(t => t.date === today),
-    points: monthPoints(tasks, user.holidays, today.slice(0, 7)),
-    streak: streak(tasks, user.holidays, today),
-    holiday: holidayInfo(user, tasks, today),
-    report: buildReport(user, tasks, today),
-  });
-}));
-
-// Saved from the pop-ups shown after the first login.
-app.post('/api/goals', requireLogin, wrap(async (req, res) => {
-  const b = req.body;
-  const topics = text(b.topics, 500).split(',').map(t => t.trim()).filter(Boolean).slice(0, 20);
-  const goals = ['monthGoal', 'm3', 'm6', 'm9', 'm12'].map(k => text(b[k]));
-  if (!topics.length || goals.some(g => !g))
-    return res.status(400).json({ error: 'Please answer every question.' });
-  const [monthGoal, m3, m6, m9, m12] = goals;
-  await User.updateOne({ _id: req.userId }, { topics, monthGoal, milestones: { m3, m6, m9, m12 } });
-  res.json({ ok: true });
-}));
-
-app.post('/api/plan', requireLogin, wrap(async (req, res) => {
-  const month = text(req.body.month, 7);
-  if (!/^2027-(0[1-9]|1[0-2])$/.test(month)) return res.status(400).json({ error: 'Pick a month in 2027.' });
-  if (month <= todayFrom().slice(0, 7))
-    return res.status(400).json({ error: 'This month has started, so upload is locked. You can still edit tasks.' });
-  const rows = Array.isArray(req.body.rows) ? req.body.rows.slice(0, 1000) : [];
-  const tasks = rows.map(r => ({
-    user: req.userId, date: text(r?.date, 10), topic: text(r?.topic, 60),
-    title: text(r?.task, 200), minutes: Math.min(Math.max(Number(r?.minutes) || 30, 5), 600),
-  })).filter(t => t.date.startsWith(month + '-') && !isNaN(Date.parse(t.date))
-    && new Date(t.date).toISOString().startsWith(t.date) && t.topic && t.title);
-  if (!tasks.length) return res.status(400).json({ error: `No usable rows for ${month}.` });
-  await Task.deleteMany({ user: req.userId, date: { $regex: `^${month}` } });
-  await Task.insertMany(tasks);
-  res.json({ added: tasks.length });
-}));
-
-// Ticking is for today only and cannot be undone.
-app.patch('/api/tasks/:id', requireLogin, wrap(async (req, res) => {
-  if (!mongoose.isValidObjectId(req.params.id)) return res.sendStatus(404);
-  const today = todayFrom();
-  const task = today.startsWith('2027') && await Task.findOneAndUpdate(
-    { _id: req.params.id, user: req.userId, date: today }, { done: true }, { new: true });
-  if (!task) return res.status(400).json({ error: 'You can only tick today’s tasks, from 1 January 2027.' });
-  res.json(task);
-}));
-
-app.patch('/api/tasks/:id/edit', requireLogin, wrap(async (req, res) => {
-  const title = text(req.body.title, 200);
-  const task = title && mongoose.isValidObjectId(req.params.id) && await Task.findOneAndUpdate(
-    { _id: req.params.id, user: req.userId, done: false, date: { $gte: todayFrom() } }, { title });
-  if (!task) return res.status(400).json({ error: 'Only unfinished tasks from today onward can be edited.' });
-  res.json({ ok: true });
-}));
-
-// Deleting needs the password again. It removes the user and every task.
-app.delete('/api/account', rateLimit({ windowMs: 15 * 60000, limit: 5 }), requireLogin, wrap(async (req, res) => {
-  const user = await User.findById(req.userId);
-  if (!user || !await bcrypt.compare(String(req.body.password || ''), user.password))
-    return res.status(400).json({ error: 'Wrong password.' });
-  await Task.deleteMany({ user: user._id });
-  await user.deleteOne();
-  res.clearCookie('token').json({ message: 'Account deleted' });
-}));
-
-app.post('/api/holiday', requireLogin, wrap(async (req, res) => {
-  const user = await User.findById(req.userId);
-  if (!user) return res.sendStatus(401);
-  const today = todayFrom(req);
-  const tasks = await Task.find({ user: user._id });
-  if (!holidayInfo(user, tasks, today).available)
-    return res.status(400).json({ error: 'No day off available right now.' });
-  user.holidays.push(today);
-  await user.save();
-  res.json({ message: 'Enjoy your day off.' });
-}));
-
-app.post('/api/seen', requireLogin, wrap(async (req, res) => {
-  await User.updateOne({ _id: req.userId }, { $addToSet: { seen: Number(req.body.month) || 0 } });
-  res.json({ ok: true });
-}));
+app.use('/api', protectedRoutes());
 
 // In production Express also serves the built React app.
 const dist = path.resolve(import.meta.dirname, '../client/dist');
@@ -136,7 +37,10 @@ app.get(/^(?!\/api).*/, (req, res) => {
 });
 
 app.use((err, req, res, next) => {
-  console.error(err);
+  if (err.code === 11000) return res.status(409).json({ error: 'That entry already exists.' });
+  if (err.status >= 400 && err.status < 500)
+    return res.status(err.status).json({ error: err.type ? 'Invalid request body or size.' : err.message });
+  console.error('Request failed:', err.name, err.code || '');
   res.status(500).json({ error: 'Something broke on our side. Try again.' });
 });
 
@@ -164,7 +68,7 @@ async function connectDb() {
     await mongoose.connect(MONGO_URI, { serverSelectionTimeoutMS: 8000 });
   } catch (err) {
     dbReason = mongoHint(err);
-    console.error('Could not connect to MongoDB:', err.message);
+    console.error('Could not connect to MongoDB:', err.name);
     console.error('Fix:', dbReason, '(trying again in 5 seconds)');
     setTimeout(connectDb, 5000);
   }

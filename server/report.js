@@ -1,37 +1,47 @@
-import { addMonths, monthPoints, streak } from './score.js';
+import { summarize } from './score.js';
 
 export function buildReport(user, tasks, today) {
-  const start = '2027-01';
-  const months = Array.from({ length: 12 }, (_, i) => {
-    const month = addMonths(start, i);
-    const list = tasks.filter(t => t.date.startsWith(month) && !user.holidays.includes(t.date));
-    const done = list.filter(t => t.done);
-    const topics = {};
-    for (const t of list) {
-      topics[t.topic] ??= { done: 0, total: 0 };
-      topics[t.topic].total++;
-      if (t.done) topics[t.topic].done++;
+  const report = summarize(tasks, user.holidays, today);
+  for (const month of report.months) {
+    month.topics = Object.create(null);
+    let minutes = 0;
+    for (const task of tasks) {
+      if (task.date.slice(0, 7) !== month.month || user.holidays.includes(task.date)) continue;
+      const topic = month.topics[task.topic] ??= { done: 0, total: 0 };
+      topic.total++;
+      if (task.done) {
+        topic.done++;
+        minutes += task.minutes || 0;
+      }
     }
-    return { month, points: monthPoints(tasks, user.holidays, month), done: done.length,
-      total: list.length, hours: Math.round(done.reduce((s, t) => s + t.minutes, 0) / 60), topics };
-  });
-  const quarters = [0, 1, 2, 3].map(q =>
-    months.slice(q * 3, q * 3 + 3).reduce((s, m) => s + m.points, 0));
-
-  const days = {};   // date -> share of tasks finished, used by the month map
-  for (const t of tasks.filter(t => t.date.startsWith(today.slice(0, 7)))) {
-    const list = tasks.filter(x => x.date === t.date);
-    days[t.date] = list.filter(x => x.done).length / list.length;
+    month.hours = Math.round(minutes / 60);
   }
-
-  const doneCount = tasks.filter(t => t.done).length;
+  const doneCount = tasks.filter(task => task.done).length;
   const badges = [
     ['First step', 'Finish one task', doneCount >= 1],
-    ['Full circle', 'Finish every task in a day', Object.values(days).includes(1)],
-    ['Seven strong', 'Reach a 7 day streak', streak(tasks, user.holidays, today) >= 7],
+    ['Full circle', 'Finish every task in a planned day', report.months.some(month => month.completeDays)],
+    ['Seven strong', 'Reach a 7-day streak', report.bestStreak >= 7],
     ['Century', 'Finish 100 tasks', doneCount >= 100],
-    ['750 club', 'Score 750 in a month', months.some(m => m.points >= 750)],
-  ].map(([name, how, earned]) => ({ name, how, earned }));
+    ['750 club', 'Score 750 in a month', report.months.some(month => month.points >= 750)],
+  ].map(([name, how, earned]) => ({ name, how, earned: Boolean(earned) }));
+  return { ...report, quarters: report.rewards.map(reward => reward.points),
+    days: Object.fromEntries(report.months.find(month => month.month === today.slice(0, 7))?.days
+      .filter(day => day.total).map(day => [day.date, day.count / day.total]) || []),
+    badges, xp: doneCount * 10 };
+}
 
-  return { months, quarters, days, badges, xp: doneCount * 10 };
+export function publicReport(user, tasks, today) {
+  const { months, rewards, streak, bestStreak } = summarize(tasks, user.holidays, today);
+  return {
+    streak, bestStreak,
+    months: months.map(({ month, days, points, done, total, state, completeDays }) => ({
+      month, points, rate: total ? done / total : 0, completeDays, state,
+      days: days.map(({ date, count, total, status }) => ({
+        date, status, rate: total ? count / total : 0,
+      })),
+    })),
+    rewards: rewards.map(({ index, points, target, status }) => ({ index, points, target, status })),
+    points: months.reduce((sum, m) => sum + m.points, 0),
+    rate: months.reduce((sum, m) => sum + m.done, 0) / (months.reduce((sum, m) => sum + m.total, 0) || 1),
+  };
 }

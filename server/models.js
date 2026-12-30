@@ -7,11 +7,22 @@ export const User = model('User', new Schema({
   password: { type: String, required: true },
   verified: { type: Boolean, default: false },
   verifyHash: String,
+  verifyExpires: Date,
+  sessionVersion: { type: Number, default: 0 },
+  publicAlias: { type: String, unique: true, sparse: true },
+  communityVisible: { type: Boolean, default: true },
+  mutationVersion: { type: Number, default: 0 },
   topics: [String],
   monthGoal: String,
+  vision: String,
+  reflections: { type: Map, of: String },
+  planImports: { type: Map, of: new Schema({
+    importedAt: Date, taskCount: Number, categoryCount: Number,
+  }, { _id: false }) },
   milestones: { m3: String, m6: String, m9: String, m12: String },
   startMonth: String,              // "2027-01", set on first plan import
   holidays: [String],              // dates used as day off
+  rewardSeen: [Number],
   seen: [Number],                  // milestone popups already closed
 }));
 

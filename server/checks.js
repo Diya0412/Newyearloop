@@ -16,8 +16,17 @@ export function envProblems(envFile) {
   if (!APP_URL) warn.push('APP_URL is empty, so email links will be broken.');
   if (NODE_ENV === 'production' && APP_URL?.startsWith('http://'))
     warn.push('NODE_ENV=production needs https, so login will fail. On your laptop use NODE_ENV=development.');
-  if (NODE_ENV === 'production' && !SMTP_HOST)
+  if (NODE_ENV === 'production' && process.env.APPROVAL_MODE === 'email' && !SMTP_HOST)
     warn.push('SMTP_HOST is empty, so no verify email will be sent.');
+  if (process.env.APPROVAL_MODE && !['manual', 'email'].includes(process.env.APPROVAL_MODE))
+    fatal.push('APPROVAL_MODE must be manual or email.');
+  if (process.env.TZ_OFFSET !== undefined && !/^-?\d+$/.test(process.env.TZ_OFFSET))
+    fatal.push('TZ_OFFSET must be an integer number of minutes.');
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: process.env.CHALLENGE_TIME_ZONE || 'Asia/Kolkata' });
+  } catch {
+    fatal.push('CHALLENGE_TIME_ZONE must be a valid IANA timezone.');
+  }
   return { fatal, warn };
 }
 

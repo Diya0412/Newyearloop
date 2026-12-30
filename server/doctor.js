@@ -5,11 +5,11 @@ const ok = m => console.log('  OK    ' + m);
 const bad = m => { console.log('  FAIL  ' + m); process.exitCode = 1; };
 
 const [major, minor] = process.versions.node.split('.').map(Number);
-if (major > 20 || (major === 20 && minor >= 11)) ok(`Node ${process.versions.node}`);
-else { bad(`Node ${process.versions.node} is too old. Install 20.11 or newer.`); process.exit(1); }
+if (major > 20 || (major === 20 && minor >= 19)) ok(`Node ${process.versions.node}`);
+else { bad(`Node ${process.versions.node} is too old. Install 20.19 or newer.`); process.exit(1); }
 
 const packages = ['bcryptjs', 'cookie-parser', 'dotenv', 'express', 'express-rate-limit',
-  'helmet', 'jsonwebtoken', 'mongoose', 'nodemailer'];
+  'csv-parse', 'helmet', 'jsonwebtoken', 'mongoose', 'nodemailer'];
 const missing = [];
 for (const name of packages) {
   try { await import(name); } catch { missing.push(name); }
@@ -35,7 +35,7 @@ if (process.env.MONGO_URI) {
     await mongoose.disconnect();
   } catch (err) {
     bad(mongoHint(err));
-    console.log('        ' + err.message);
+    console.log('        ' + err.name);
   }
 }
 

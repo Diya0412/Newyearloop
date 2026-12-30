@@ -1,43 +1,51 @@
 import { useState } from 'react';
 import { api } from '../helpers.js';
+import { Brand, ThemeSwitch } from './parts.jsx';
 
 const questions = [
-  ['topics', 'What are you working on?', 'Workout, AIML, web dev, Java'],
-  ['monthGoal', 'What must happen this month?', 'Finish Java basics and train 4 days a week'],
-  ['m3', 'Picture three months from now.', 'Your 3 month goal'],
-  ['m6', 'And at six months?', 'Your 6 month goal'],
-  ['m9', 'Nine months in?', 'Your 9 month goal'],
-  ['m12', 'One year. Who have you become?', 'Your 12 month goal'],
+  ['vision', 'What would make 2027 a success?', 'Describe your year-end vision.'],
+  ['m3', 'What would you like to achieve by March?', 'Your three-month checkpoint'],
+  ['m6', 'What would you like to achieve by June?', 'Your six-month checkpoint'],
+  ['m9', 'What would you like to achieve by September?', 'Your nine-month checkpoint'],
+  ['m12', 'What would you like to achieve by December?', 'Your twelve-month checkpoint'],
+  ['topics', 'What topics do you want to work on?', 'Enter your own topics, separated by commas.'],
+  ['monthGoal', 'What is your first monthly goal?', 'Choose an achievable target for your first month.'],
 ];
 
-export default function Onboarding({ name, load }) {
+export default function Onboarding({ user, load, theme, setTheme }) {
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState({});
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [key, title, hint] = questions[step];
   const last = step === questions.length - 1;
-
-  async function next(e) {
-    e.preventDefault();
-    if (!answers[key]?.trim()) return setError('Write an answer to continue.');
+  async function next(event) {
+    event.preventDefault();
+    if (!answers[key]?.trim()) return setError('Enter an answer to continue.');
     setError('');
     if (!last) return setStep(step + 1);
+    setBusy(true);
     try { await api('/goals', answers); await load(); }
-    catch (err) { setError(err.message); }
+    catch (reason) { setError(reason.message); }
+    finally { setBusy(false); }
   }
 
-  return (
-    <div className="overlay onboarding" role="dialog" aria-modal="true" aria-label={title}>
-      <form className="modal" key={step} onSubmit={next}>
-        <p>{step === 0 ? `Welcome, ${name}.` : `Question ${step + 1} of ${questions.length}`}</p>
-        <progress value={step + 1} max={questions.length} />
-        <h2>{title}</h2>
-        <textarea autoFocus rows="3" maxLength="300" placeholder={hint} aria-label={title}
-          value={answers[key] || ''} onChange={e => setAnswers({ ...answers, [key]: e.target.value })} />
-        <p role="alert">{error}</p>
-        {step > 0 && <button type="button" className="link" onClick={() => setStep(step - 1)}>Back</button>}
-        <button>{last ? 'Begin my year' : 'Next'}</button>
-      </form>
-    </div>
-  );
+  return <main className="onboarding">
+    <header><Brand /><ThemeSwitch theme={theme} setTheme={setTheme} /></header>
+    <form className="card setup-card" onSubmit={next}>
+      <p className="quiet">{step === 0 ? 'Welcome, ' + user.name + '.' : 'Step ' + (step + 1) + ' of ' + questions.length}</p>
+      <progress aria-label="Setup progress" value={step + 1} max={questions.length} />
+      <h1>{title}</h1>
+      <label>{hint}
+        <textarea key={key} rows={4} maxLength={key === 'topics' ? 2400 : 500}
+          value={answers[key] || ''} onChange={event => setAnswers({ ...answers, [key]: event.target.value })} required />
+      </label>
+      {error && <p role="alert" className="error">{error}</p>}
+      <div className="actions">
+        {step > 0 && <button type="button" onClick={() => { setStep(step - 1); setError(''); }}>Back</button>}
+        <button className="primary" disabled={busy}>{last ? 'Save and start planning' : 'Continue'}</button>
+      </div>
+    </form>
+    <button onClick={async () => { await api('/auth/logout', {}); await load(); }}>Sign out</button>
+  </main>;
 }

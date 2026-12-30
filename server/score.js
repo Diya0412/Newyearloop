@@ -1,50 +1,76 @@
-// All the game rules live here, so you can change them in one place.
-export const addMonths = (month, n) => {
-  const [y, m] = month.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7);
-};
+import { dates, FIRST, LAST, MONTH_KEYS, monthIndex, TARGETS } from '../shared/calendar.js';
 
-export const monthsBetween = (a, b) => {
-  const [ay, am] = a.split('-').map(Number);
-  const [by, bm] = b.split('-').map(Number);
-  return (by - ay) * 12 + (bm - am);
-};
-
-// A month is worth 1000 points, shared equally by all its tasks.
-export function monthPoints(tasks, holidays, month) {
-  const list = tasks.filter(t => t.date.startsWith(month) && !holidays.includes(t.date));
-  if (!list.length) return 0;
-  return Math.round((list.filter(t => t.done).length * 1000) / list.length);
+export function effectiveDate(now = new Date(), zone = 'Asia/Kolkata', offset) {
+  if (offset !== undefined) {
+    return new Date(+now + (Number(offset) - 240) * 60000).toISOString().slice(0, 10);
+  }
+  const fields = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', hourCycle: 'h23',
+  }).formatToParts(now).map(({ type, value }) => [type, value]));
+  return new Date(Date.UTC(+fields.year, +fields.month - 1, +fields.day - (+fields.hour < 4 ? 1 : 0)))
+    .toISOString().slice(0, 10);
 }
 
-export function streak(tasks, holidays, today) {
-  const days = {};
-  for (const t of tasks) {
-    if (t.date <= today) days[t.date] = (days[t.date] ?? true) && t.done;
+export function challengeDate() {
+  return effectiveDate(new Date(), process.env.CHALLENGE_TIME_ZONE || 'Asia/Kolkata', process.env.TZ_OFFSET);
+}
+
+export function summarize(tasks, holidays, today) {
+  const grouped = new Map();
+  for (const task of tasks) {
+    if (!grouped.has(task.date)) grouped.set(task.date, []);
+    grouped.get(task.date).push(task);
   }
-  let count = 0;
-  const day = new Date(today);
-  const first = Object.keys(days).sort()[0];
-  while (first && day.toISOString().slice(0, 10) >= first) {
-    const key = day.toISOString().slice(0, 10);
-    if (!holidays.includes(key)) {
-      if (days[key]) count++;
-      else if (key !== today) break;   // today is still in progress
+  const rests = new Set(holidays);
+  let current = 0;
+  let best = 0;
+  const months = MONTH_KEYS.map(month => {
+    const days = dates(month).map(date => {
+      const list = grouped.get(date) || [];
+      const count = list.filter(t => t.done).length;
+      let status = 'unplanned';
+      if (rests.has(date)) status = 'rest';
+      else if (list.length) {
+        if (date > today) status = 'future';
+        else if (count === list.length) status = 'complete';
+        else if (count) status = 'partial';
+        else status = date < today ? 'missed' : 'open';
+      }
+      if (status === 'complete') best = Math.max(best, ++current);
+      if (date < today && (status === 'missed' || status === 'partial')) current = 0;
+      return { date, count, total: list.length, status };
+    });
+    const eligible = days.filter(day => day.status !== 'rest');
+    const total = eligible.reduce((sum, day) => sum + day.total, 0);
+    const done = eligible.reduce((sum, day) => sum + day.count, 0);
+    const planned = days.some(day => day.total);
+    const state = month < today.slice(0, 7) ? 'Closed' :
+      month === today.slice(0, 7) ? 'In progress' : planned ? 'Plan ready' : 'Not planned';
+    return { month, state, planned, days, done, total, points: total ? 1000 * done / total : 0,
+      completeDays: days.filter(day => day.status === 'complete').length };
+  });
+
+  const quarter = today < FIRST ? -1 : today > LAST ? 4 : Math.floor(monthIndex(today) / 3);
+  const rewards = TARGETS.map((target, index) => {
+    const period = months.slice(3 * index, 3 * index + 3);
+    const points = period.reduce((sum, month) => sum + month.points, 0);
+    // Cross-multiply the three task ratios so threshold comparisons do not round.
+    const denoms = period.map(month => BigInt(month.total || 1));
+    const denominator = denoms.reduce((product, n) => product * n, 1n);
+    const earned = period.reduce((sum, month, i) =>
+      sum + 1000n * BigInt(month.done) * (denominator / denoms[i]), 0n);
+    const met = earned >= BigInt(target) * denominator;
+    const start = MONTH_KEYS[3 * index + 3];
+    const end = MONTH_KEYS[3 * index + 5];
+    const used = start && holidays.find(date => date.slice(0, 7) >= start && date.slice(0, 7) <= end);
+    let status = index > quarter ? 'Upcoming' : index === quarter ? 'In progress' : met ? 'Earned' : 'Missed';
+    if (status === 'Earned' && start) {
+      if (used) status = 'Redeemed';
+      else if (today.slice(0, 7) > end) status = 'Expired';
+      else status = 'Available';
     }
-    day.setUTCDate(day.getUTCDate() - 1);
-  }
-  return count;
-}
-
-// 2027 only. Each quarter starts from zero. Hitting its target gives one day off in the next quarter.
-export const START = '2027-01';
-export const TARGETS = [2500, 2600, 2700, 3000];
-export function holidayInfo(user, tasks, today) {
-  const index = Math.min(11, Math.max(0, monthsBetween(START, today.slice(0, 7))));
-  const q = Math.floor(index / 3);
-  const totals = [0, 1, 2, 3].map(w => [0, 1, 2].reduce(
-    (sum, i) => sum + monthPoints(tasks, user.holidays, addMonths(START, w * 3 + i)), 0));
-  const used = user.holidays.some(d => d >= START && Math.floor(monthsBetween(START, d.slice(0, 7)) / 3) === q);
-  return { available: today.startsWith('2027') && q > 0 && totals[q - 1] >= TARGETS[q - 1] && !used,
-    windowPoints: totals[q], target: TARGETS[q], journeyMonth: index + 1, quarter: q, totals, targets: TARGETS };
+    return { index, points, target, status, met, start, end, used };
+  });
+  return { months, rewards, quarter, streak: current, bestStreak: best };
 }

@@ -1,42 +1,50 @@
-export const today = () => new Date(Date.now() - 4 * 3600000).toLocaleDateString('en-CA');   // YYYY-MM-DD
-
-export async function api(url, body, method) {
-  let res;
+export async function api(url, body, method, signal) {
+  let response;
   try {
-    res = await fetch('/api' + url, {
+    response = await fetch('/api' + url, {
       method: method || (body ? 'POST' : 'GET'),
-      headers: { 'Content-Type': 'application/json' },
-      body: body && JSON.stringify(body),
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body && JSON.stringify(body), signal,
     });
-  } catch {
-    throw new Error('Cannot reach the app. Check that both terminals are running and you are online.');
+  } catch (error) {
+    if (error.name === 'AbortError') throw error;
+    throw new Error('Cannot reach YEARLOOP. Check your connection and try again.');
   }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(
-    new Error(data.error || `Request failed (${res.status}). Try again.`), { status: res.status });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw Object.assign(new Error(data.error || 'Request failed (' + response.status + '). Try again.'), {
+      status: response.status, code: data.code,
+    });
+  }
   return data;
 }
 
-export const buildPrompt = user => `You are my study and fitness coach.
-My topics (${user.topics.length}): ${user.topics.join(', ')}
-This month's goal: ${user.monthGoal}
-My 12 month goal: ${user.milestones.m12}
+export const number = value => (value || 0).toLocaleString('en', { maximumFractionDigits: 2 });
+export const percent = (done, total) => total ? Math.round(100 * done / total) : 0;
+export const byDate = tasks => Map.groupBy ? Map.groupBy(tasks, task => task.date) : tasks.reduce((map, task) => {
+  if (!map.has(task.date)) map.set(task.date, []);
+  map.get(task.date).push(task);
+  return map;
+}, new Map());
 
-First, ask me about EACH of the ${user.topics.length} topics one by one: my level, my target for this month, days per week and time per day. Wait for my answers. Then show a draft and change it until I say "final".
-
-After I say "final", reply with ONLY a CSV code block with this header:
-date,topic,task,minutes
-Rules: date is YYYY-MM-DD, starting ${today()} and covering one month. One small task per row. Put double quotes around any task that has a comma. No extra text.`;
-
-export function parseCsv(input) {
-  const lines = input.replace(/```(csv)?/g, '').trim().split(/\r?\n/).filter(Boolean);
-  const split = line => (line.match(/("([^"]|"")*"|[^,]*)(,|$)/g) || [])
-    .map(c => c.replace(/,$/, '').trim().replace(/^"|"$/g, '').replace(/""/g, '"'));
-  const head = split(lines.shift() || '').map(h => h.toLowerCase());
-  if (!['date', 'topic', 'task', 'minutes'].every(h => head.includes(h)))
-    throw new Error('First line must be: date,topic,task,minutes');
-  return lines.map(line => {
-    const cells = split(line);
-    return Object.fromEntries(head.map((h, i) => [h, cells[i]]));
-  });
+export function downloadReport(months, label) {
+  const csvCell = text => {
+    const raw = String(text);
+    const safe = /^[\s]*[=+@-]|^[\t\r]/.test(raw) ? "'" + raw : raw;
+    return '"' + safe.replaceAll('"', '""') + '"';
+  };
+  const lines = [['month', 'points', 'completed_tasks', 'scored_tasks', 'complete_days',
+    'partial_days', 'missed_days', 'rest_days']];
+  for (const month of months) {
+    const count = status => month.days.filter(day => day.status === status).length;
+    lines.push([month.month, Number(month.points.toFixed(2)), month.done, month.total,
+      month.completeDays, count('partial'), count('missed'), count('rest')]);
+  }
+  const url = URL.createObjectURL(new Blob([lines.map(line => line.map(csvCell).join(',')).join('\r\n')],
+    { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'yearloop-' + label + '.csv';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
