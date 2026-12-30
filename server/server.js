@@ -8,6 +8,7 @@ import path from 'path';
 import fs from 'node:fs';
 import { auth } from './auth.js';
 import { protectedRoutes } from './routes.js';
+import { startRenderEgressDiagnostics } from './render-egress.js';
 
 const app = express();
 app.set('trust proxy', process.env.NODE_ENV === 'production' ? Number(process.env.TRUST_PROXY_HOPS ?? 1) : false);
@@ -77,4 +78,5 @@ async function connectDb() {
     setTimeout(connectDb, 5000);
   }
 }
+startRenderEgressDiagnostics(dbUp);
 connectDb();
