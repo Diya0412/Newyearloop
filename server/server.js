@@ -1,5 +1,5 @@
 import { envFile } from './env.js';   // keep this first
-import { envProblems, mongoHint } from './checks.js';
+import { envProblems, mongoFailureDetails, mongoHint } from './checks.js';
 import express from 'express';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
@@ -72,7 +72,7 @@ async function connectDb() {
     await mongoose.connect(MONGO_URI, { serverSelectionTimeoutMS: 8000 });
   } catch (err) {
     dbReason = mongoHint(err);
-    console.error('Could not connect to MongoDB:', err.name);
+    console.error('Could not connect to MongoDB:', err.name, JSON.stringify(mongoFailureDetails(err)));
     console.error('Fix:', dbReason, '(trying again in 5 seconds)');
     setTimeout(connectDb, 5000);
   }

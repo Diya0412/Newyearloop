@@ -50,3 +50,33 @@ export function mongoHint(err) {
     return 'MONGO_URI is not written correctly. It must start with mongodb:// or mongodb+srv://';
   return 'Could not connect to MongoDB. Read the error in the server terminal.';
 }
+
+// Log driver metadata only. Raw connection errors can include endpoints or credentials.
+export function mongoFailureDetails(err) {
+  const pending = [err];
+  const codes = new Set();
+  const seen = new Set();
+  const servers = err?.reason?.servers;
+  if (servers instanceof Map) {
+    for (const server of servers.values()) pending.push(server.error);
+  }
+  while (pending.length && seen.size < 20) {
+    const error = pending.shift();
+    if (!error || typeof error !== 'object' || seen.has(error)) continue;
+    seen.add(error);
+    if (Number.isSafeInteger(error.code)) codes.add(String(error.code));
+    if (typeof error.code === 'string' &&
+        /^(?:ECONN(?:REFUSED|RESET|ABORTED)|ENETUNREACH|EHOSTUNREACH|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ESERVFAIL|EREFUSED|ERR_SSL_[A-Z0-9_]+|ERR_TLS_[A-Z0-9_]+|CERT_HAS_EXPIRED|UNABLE_TO_VERIFY_LEAF_SIGNATURE|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_GET_ISSUER_CERT_LOCALLY)$/.test(error.code)) {
+      codes.add(error.code);
+    }
+    pending.push(error.cause);
+    if (Array.isArray(error.errors)) pending.push(...error.errors.slice(0, 20));
+  }
+  const topology = err?.reason?.type;
+  return {
+    topology: ['Unknown', 'Single', 'Sharded', 'ReplicaSetNoPrimary', 'ReplicaSetWithPrimary', 'LoadBalanced'].includes(topology)
+      ? topology : 'unavailable',
+    knownServers: servers instanceof Map ? servers.size : 0,
+    codes: [...codes].sort(),
+  };
+}
