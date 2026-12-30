@@ -12,6 +12,10 @@ import { protectedRoutes } from './routes.js';
 const app = express();
 app.set('trust proxy', process.env.NODE_ENV === 'production' ? Number(process.env.TRUST_PROXY_HOPS ?? 1) : false);
 app.use(helmet());
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
 app.use(express.json({ limit: '600kb' }));
 app.use(cookieParser());
 // Open /api/health in the browser to see what is wrong.

@@ -12,7 +12,11 @@ export function envProblems(envFile) {
   }
   if (!MONGO_URI) fatal.push('MONGO_URI is empty.');
   if (!JWT_SECRET) fatal.push('JWT_SECRET is empty.');
-  if (JWT_SECRET === 'paste_a_long_random_string') warn.push('JWT_SECRET is still the example text.');
+  if (JWT_SECRET === 'paste_a_long_random_string') {
+    (NODE_ENV === 'production' ? fatal : warn).push('Replace the example JWT_SECRET with a generated secret.');
+  } else if (NODE_ENV === 'production' && JWT_SECRET && Buffer.byteLength(JWT_SECRET.trim(), 'utf8') < 32) {
+    fatal.push('Production JWT_SECRET must be a generated secret of at least 32 bytes.');
+  }
   if (!APP_URL) warn.push('APP_URL is empty, so email links will be broken.');
   if (NODE_ENV === 'production' && APP_URL?.startsWith('http://'))
     warn.push('NODE_ENV=production needs https, so login will fail. On your laptop use NODE_ENV=development.');

@@ -44,7 +44,7 @@ Open `http://localhost:5173`. Vite forwards `/api` to the backend port in `serve
 | Setting | Purpose |
 | --- | --- |
 | `MONGO_URI` | Server-side MongoDB connection string. Default example uses a local replica set. An Atlas URI should include the intended database name. |
-| `JWT_SECRET` | High-entropy signing secret, stored only on the server. Rotating it ends existing sessions. |
+| `JWT_SECRET` | High-entropy signing secret, stored only on the server. Production rejects example and short secrets. Rotating it ends existing sessions. |
 | `APP_URL` | App origin without a trailing slash. The development default is `http://localhost:5173`. Use your HTTPS origin on a host. |
 | `PORT` | Express port. Defaults to `5000`. |
 | `NODE_ENV` | Set to `production` for HTTPS secure cookies. Use `development` locally. |

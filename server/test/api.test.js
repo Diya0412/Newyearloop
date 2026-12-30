@@ -50,6 +50,9 @@ test('approval, imports, server date, ownership, rewards and account lifecycle t
       const signup = await request('/auth/signup', { body: { ...a, verified: true, role: 'admin' } });
       assert.equal(signup.status, 201);
       assert.equal(signup.cookie, undefined);
+      const duplicateSignup = await request('/auth/signup', { body: a });
+      assert.equal(duplicateSignup.status, signup.status);
+      assert.deepEqual(duplicateSignup.json, signup.json);
       const pending = await request('/auth/login', { body: a });
       assert.equal(pending.status, 403);
       assert.equal(pending.cookie, undefined);

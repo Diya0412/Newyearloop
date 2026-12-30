@@ -59,26 +59,29 @@ auth.post('/signup', wrap(async (req, res) => {
   if (allowed && email !== allowed) return res.status(403).json({ error: 'Sign up is closed.' });
   if (password.length < 8 || Buffer.byteLength(password, 'utf8') > 72)
     return res.status(400).json({ error: 'Password must be 8 to 72 characters.' });
-  if (await User.exists({ email }))
-    return res.status(409).json({ error: 'This email already has an account. Log in instead.' });
-
+  const pendingResponse = approvalMode === 'manual'
+    ? { pending: true, message: 'If this address is eligible, the account will await approval from the owner.' }
+    : { message: 'If this address is eligible, you will receive an email to confirm your account.' };
   const token = approvalMode === 'email' ? crypto.randomBytes(32).toString('hex') : null;
-  const user = await User.create({
-    name: text(b.name, 60), email,
-    password: await bcrypt.hash(password, 12),
-    verified: false,
-    ...(token ? { verifyHash: sha(token), verifyExpires: new Date(Date.now() + 86400000) } : {}),
-  });
-  if (!token) return res.status(201).json({
-    pending: true, message: 'Your account is awaiting approval from the owner.',
-  });
+  const passwordHash = await bcrypt.hash(password, 12);
+  let user;
+  try {
+    user = await User.create({
+      name: text(b.name, 60), email, password: passwordHash, verified: false,
+      ...(token ? { verifyHash: sha(token), verifyExpires: new Date(Date.now() + 86400000) } : {}),
+    });
+  } catch (error) {
+    if (error.code === 11000) return res.status(201).json(pendingResponse);
+    throw error;
+  }
+  if (!token) return res.status(201).json(pendingResponse);
   try {
     await sendVerifyMail(email, `${process.env.APP_URL}/api/auth/verify?token=${token}`);
   } catch (err) {
     await User.deleteOne({ _id: user._id, verified: false });   // let the person try again
     throw err;
   }
-  res.status(201).json({ message: 'Check your email to confirm your account, then log in.' });
+  res.status(201).json(pendingResponse);
 }));
 
 auth.get('/verify', wrap(async (req, res) => {
