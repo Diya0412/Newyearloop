@@ -110,7 +110,9 @@ The rule suite covers the year boundaries, DST, exact point ratios, reward final
 
 ## Deploy
 
-On a Node web host such as Render, use these commands from the repository root:
+The included `render.yaml` creates a Render Free Node web service for both React and Express. Connect your repository to a Render Blueprint and enter the rotated Atlas URI as `MONGO_URI` during setup. Render generates its own JWT signing secret and supplies the default HTTPS app URL. Add Render’s outbound addresses to the Atlas network access list and keep the Atlas database user limited to YEARLOOP. The Free service can sleep when idle.
+
+For a manual web service, use these commands from the repository root:
 
 - Build `npm ci --prefix client --include=dev && npm run build --prefix client && npm ci --prefix server --omit=dev`.
 - Start `npm start --prefix server`.
