@@ -1,0 +1,39 @@
+// Turns startup problems into plain sentences.
+import fs from 'fs';
+
+export function envProblems(envFile) {
+  const { MONGO_URI, JWT_SECRET, APP_URL, NODE_ENV, SMTP_HOST } = process.env;
+  const fatal = [], warn = [];
+  if (!fs.existsSync(envFile)) {
+    const note = fs.existsSync(envFile + '.txt')
+      ? 'Found .env.txt instead of .env. Rename it to .env'
+      : `No file at ${envFile}. Copy .env.example to .env`;
+    (MONGO_URI && JWT_SECRET ? warn : fatal).push(note); // hosts like Render have no file
+  }
+  if (!MONGO_URI) fatal.push('MONGO_URI is empty.');
+  if (!JWT_SECRET) fatal.push('JWT_SECRET is empty.');
+  if (JWT_SECRET === 'paste_a_long_random_string') warn.push('JWT_SECRET is still the example text.');
+  if (!APP_URL) warn.push('APP_URL is empty, so email links will be broken.');
+  if (NODE_ENV === 'production' && APP_URL?.startsWith('http://'))
+    warn.push('NODE_ENV=production needs https, so login will fail. On your laptop use NODE_ENV=development.');
+  if (NODE_ENV === 'production' && !SMTP_HOST)
+    warn.push('SMTP_HOST is empty, so no verify email will be sent.');
+  return { fatal, warn };
+}
+
+export function mongoHint(err) {
+  const m = String(err?.message || err);
+  if (/querySrv|queryTxt/i.test(m))
+    return 'Your network DNS could not look up the Atlas address. Set your DNS to 8.8.8.8, try a phone hotspot, or use the non-SRV (mongodb://) string from Atlas.';
+  if (/bad auth|authentication failed/i.test(m))
+    return 'Wrong database username or password in MONGO_URI. A password with @ : / ? # must be URL encoded (@ is %40).';
+  if (/whitelist|IP that isn|Atlas cluster/i.test(m))
+    return 'Atlas refused the connection. In Atlas > Network Access add your current IP, and check the cluster is not paused.';
+  if (/ECONNREFUSED/i.test(m))
+    return 'MongoDB is not running at that address. Start the MongoDB service, or use an Atlas link in MONGO_URI.';
+  if (/ENOTFOUND|EAI_AGAIN/i.test(m))
+    return 'The database host name was not found. Check MONGO_URI and your internet.';
+  if (/scheme|parse|URI|must be escaped/i.test(m))
+    return 'MONGO_URI is not written correctly. It must start with mongodb:// or mongodb+srv://';
+  return 'Could not connect to MongoDB. Read the error in the server terminal.';
+}
